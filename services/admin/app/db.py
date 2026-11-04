@@ -7,6 +7,7 @@ queries in their entrypoints - keep those in sync when changing tables.
 import contextlib
 import datetime
 import logging
+import threading
 import time
 from typing import Any, Iterator
 
@@ -31,19 +32,46 @@ def connect() -> pymysql.connections.Connection:
     )
 
 
+# Each worker thread keeps one connection open and reuses it across requests,
+# instead of paying a TCP connect + MariaDB handshake for every query.
+_local = threading.local()
+
+
+def _thread_connection() -> pymysql.connections.Connection:
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.ping(reconnect=True)
+            return conn
+        except pymysql.MySQLError:
+            with contextlib.suppress(Exception):
+                conn.close()
+    conn = _local.conn = connect()
+    return conn
+
+
 @contextlib.contextmanager
 def transaction() -> Iterator[pymysql.cursors.DictCursor]:
     """Yield a cursor; commit on success, roll back on any exception."""
-    conn = connect()
+    depth = getattr(_local, "depth", 0)
+    # A nested transaction gets its own connection so its commit cannot end the outer one.
+    conn = connect() if depth else _thread_connection()
+    _local.depth = depth + 1
     try:
         with conn.cursor() as cur:
             yield cur
         conn.commit()
     except BaseException:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except pymysql.MySQLError:
+            if not depth:
+                _local.conn = None
         raise
     finally:
-        conn.close()
+        _local.depth = depth
+        if depth:
+            conn.close()
 
 
 def query(sql: str, args: Any = None) -> list[dict]:

@@ -228,8 +228,7 @@ const adminRoutes = [
 
 const userRoutes = [
   { path: '', label: 'Mail', view: viewMail, full: true },
-  { path: 'account', label: 'My account', view: viewAccount },
-  { path: 'security', label: 'Security', view: viewSecurity },
+  { path: 'settings', label: 'Settings', view: viewSettings, aliases: ['account', 'security'] },
 ];
 
 const isSuper = () => state.me && state.me.superadmin;
@@ -247,7 +246,7 @@ async function render() {
   const routes = state.me.role === 'admin' ? adminRoutes.filter((r) => !r.superadmin || isSuper()) : userRoutes;
   const path = currentPath();
   const [base, ...rest] = path.split('?')[0].split('/');
-  const route = routes.find((r) => r.path === base) || routes[0];
+  const route = routes.find((r) => r.path === base || (r.aliases || []).includes(base)) || routes[0];
   const main = h('main', { class: 'main' + (route.full ? ' full' : '') }, h('div', { class: 'muted pad' }, 'Loading…'));
   app.replaceChildren(h('div', { class: 'shell' }, sidebar(routes, route), main));
   try {
@@ -872,6 +871,11 @@ async function startTotpSetup() {
 
 async function viewSecurity() {
   const acct = await api('GET', '/account');
+  return h('div', {}, pageHead('Security', acct.username), securityGrid(acct));
+}
+
+/** Two-factor and password cards, shared by the admin Security page and user Settings. */
+function securityGrid(acct) {
   const passwordPrompt = (title, label, danger, action) => openForm({
     title, submitLabel: label, danger,
     fields: [{ name: 'password', label: 'Your password', type: 'password', required: true }],
@@ -887,9 +891,7 @@ async function viewSecurity() {
     toast('Two-factor authentication disabled');
     render();
   });
-  return h('div', {},
-    pageHead('Security', acct.username),
-    h('div', { class: 'grid two' },
+  return h('div', { class: 'grid two' },
       h('div', { class: 'card' },
         h('h2', {}, 'Two-factor authentication ', acct.totp_enabled ? badge('enabled', 'ok') : badge('disabled', 'warn')),
         h('p', { class: 'muted' }, acct.totp_enabled
@@ -901,17 +903,17 @@ async function viewSecurity() {
             h('button', { class: 'danger', onclick: disable }, 'Disable'))
           : h('button', { class: 'primary', onclick: startTotpSetup }, 'Enable two-factor authentication'),
         state.me.role === 'user' ? h('p', { class: 'muted' },
-          'Two-factor protects this panel. Mail and calendar apps sign in with your password or, better, an app password from "My account".') : null),
+          'Two-factor protects webmail and this page. Mail and calendar apps sign in with your password or, better, an app password (below).') : null),
       h('div', { class: 'card' },
         h('h2', {}, 'Password'),
         h('p', { class: 'muted' }, 'Changing your password signs out every other session.'),
-        h('button', { onclick: changePasswordForm }, 'Change password'))));
+        h('button', { onclick: changePasswordForm }, 'Change password')));
 }
 
 // ---------- mailbox self-service --------------------------------------
 
-async function viewAccount() {
-  const [m, appPasswords] = await Promise.all([api('GET', '/me'), api('GET', '/me/app-passwords')]);
+async function viewSettings() {
+  const [m, appPasswords, acct] = await Promise.all([api('GET', '/me'), api('GET', '/me/app-passwords'), api('GET', '/account')]);
   const c = m.client;
   const addAppPassword = () => openForm({
     title: 'New app password', submitLabel: 'Create',
@@ -926,9 +928,9 @@ async function viewAccount() {
   });
   const server = (label, s, extra) => [h('dt', {}, label), h('dd', {}, h('span', { class: 'mono' }, `${s.host}:${s.port}`), ' ', badge(s.security), extra || null)];
   return h('div', {},
-    pageHead(m.username, m.name || null,
-      h('a', { class: 'btn primary', href: '#/' }, 'Open mail'),
-      h('button', { onclick: changePasswordForm }, 'Change password')),
+    pageHead('Settings', m.name ? `${m.name} · ${m.username}` : m.username,
+      h('a', { class: 'btn primary', href: '#/' }, '← Back to mail')),
+    h('h2', { class: 'settings-section' }, 'Account'),
     h('div', { class: 'grid two' },
       h('div', { class: 'card' },
         h('h2', {}, 'Storage'),
@@ -947,6 +949,8 @@ async function viewAccount() {
           h('dt', {}, 'Calendar & contacts'), h('dd', {}, h('span', { class: 'mono' }, c.dav), ' ', badge('CalDAV / CardDAV'))),
         h('p', {}, h('a', { class: 'btn', href: '/api/v1/me/mobileconfig' }, 'Download iPhone / Mac profile')),
         h('p', { class: 'muted' }, 'The profile sets up mail, calendar and contacts. Thunderbird and Outlook configure mail automatically once the autoconfig DNS records exist.'))),
+    h('h2', { class: 'settings-section' }, 'Security'),
+    securityGrid(acct),
     h('div', { class: 'page-head section-head' },
       h('div', {}, h('h2', {}, 'App passwords'), h('div', { class: 'sub' }, 'Separate passwords for mail, calendar and contacts apps. They cannot sign in to this panel.')),
       h('div', { class: 'toolbar' }, h('button', { class: 'primary', onclick: addAppPassword }, '+ New app password'))),

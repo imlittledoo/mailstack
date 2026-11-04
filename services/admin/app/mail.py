@@ -14,6 +14,9 @@ import imaplib
 import re
 import smtplib
 import ssl
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime
 from email import policy
 from email.message import EmailMessage, Message
@@ -55,18 +58,141 @@ def _login_name(username: str) -> str:
     return f"{username}*{MASTER_USER}"
 
 
-@contextlib.contextmanager
-def imap(username: str):
+# --- connection pool ---------------------------------------------------------
+# Logging in costs a TCP + TLS handshake and an auth round trip. Authenticated
+# connections are kept per user for a short while and reused by later requests.
+
+POOL_IDLE_SECONDS = 120
+POOL_MAX_PER_USER = 4
+_pool: dict[str, list[tuple[float, imaplib.IMAP4_SSL]]] = {}
+_pool_lock = threading.Lock()
+
+
+def _close(conn) -> None:
+    with contextlib.suppress(Exception):
+        conn.logout()
+
+
+def _connect(username: str) -> imaplib.IMAP4_SSL:
     try:
         conn = imaplib.IMAP4_SSL(settings.imap_host, 993, ssl_context=_tls(), timeout=30)
         conn.login(_login_name(username), master_password())
+        return conn
     except (OSError, imaplib.IMAP4.error) as exc:
         raise MailError(f"Mail server unavailable: {exc}") from exc
+
+
+def _checkout(username: str):
+    now = time.monotonic()
+    expired = []
+    found = None
+    with _pool_lock:
+        conns = _pool.get(username, [])
+        while conns:
+            stamp, conn = conns.pop()
+            if now - stamp < POOL_IDLE_SECONDS:
+                found = conn
+                break
+            expired.append(conn)
+    for conn in expired:
+        _close(conn)
+    return found
+
+
+def _checkin(username: str, conn) -> None:
+    now = time.monotonic()
+    expired = []
+    with _pool_lock:
+        conns = _pool.setdefault(username, [])
+        if len(conns) < POOL_MAX_PER_USER:
+            conns.append((now, conn))
+            conn = None
+        for user in list(_pool):
+            keep = [(t, c) for t, c in _pool[user] if now - t < POOL_IDLE_SECONDS]
+            expired += [c for t, c in _pool[user] if now - t >= POOL_IDLE_SECONDS]
+            if keep:
+                _pool[user] = keep
+            else:
+                del _pool[user]
+    if conn is not None:
+        expired.append(conn)
+    for c in expired:
+        _close(c)
+
+
+@contextlib.contextmanager
+def imap(username: str):
+    conn = _checkout(username)
+    if conn is not None:
+        try:
+            conn.noop()
+        except Exception:  # noqa: BLE001 - dropped by the server; open a new one
+            _close(conn)
+            conn = None
+    if conn is None:
+        conn = _connect(username)
     try:
         yield conn
-    finally:
-        with contextlib.suppress(Exception):
-            conn.logout()
+    except BaseException:
+        _close(conn)  # state unknown after an error: don't reuse
+        raise
+    else:
+        _checkin(username, conn)
+
+
+# --- message cache ------------------------------------------------------------
+# Opening a message fetches it once; the HTML frame and attachment downloads that
+# follow reuse the bytes. UIDs never change for a message, so entries stay valid.
+
+CACHE_MAX_BYTES = 64 * 1024 * 1024
+CACHE_SECONDS = 600
+_cache: "OrderedDict[tuple, tuple[float, bytes]]" = OrderedDict()
+_cache_size = 0
+_cache_lock = threading.Lock()
+
+
+def cache_get(username: str, folder: str, uid: int) -> bytes | None:
+    key = (username, folder, uid)
+    with _cache_lock:
+        entry = _cache.get(key)
+        if entry is None:
+            return None
+        if time.monotonic() - entry[0] > CACHE_SECONDS:
+            _cache_drop(key)
+            return None
+        _cache.move_to_end(key)
+        return entry[1]
+
+
+def cache_put(username: str, folder: str, uid: int, raw: bytes) -> None:
+    global _cache_size
+    if len(raw) > CACHE_MAX_BYTES // 8:
+        return
+    key = (username, folder, uid)
+    with _cache_lock:
+        _cache_drop(key)
+        _cache[key] = (time.monotonic(), raw)
+        _cache_size += len(raw)
+        while _cache_size > CACHE_MAX_BYTES and _cache:
+            _cache_drop(next(iter(_cache)))
+
+
+def _cache_drop(key) -> None:
+    global _cache_size
+    entry = _cache.pop(key, None)
+    if entry is not None:
+        _cache_size -= len(entry[1])
+
+
+def raw_message(username: str, folder: str, uid: int) -> bytes:
+    """Message bytes, from the cache when possible."""
+    raw = cache_get(username, folder, uid)
+    if raw is None:
+        with imap(username) as conn:
+            select(conn, folder, readonly=True)
+            raw, _ = fetch_raw(conn, uid)
+        cache_put(username, folder, uid, raw)
+    return raw
 
 
 def smtp_send(username: str, from_addr: str, recipients: list[str], raw: bytes) -> None:
@@ -125,8 +251,28 @@ def _ok(result, what: str):
 _LIST_RE = re.compile(r'^\((?P<flags>[^)]*)\) (?P<delim>"[^"]*"|NIL) (?P<name>.*)$')
 
 
+_STATUS_RE = re.compile(r'^(?P<name>"(?:[^"\\]|\\.)*"|\S+) \((?P<items>[^)]*)\)$')
+
+
+def _unquote(raw: str) -> str:
+    if raw.startswith('"'):
+        return raw[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return raw
+
+
 def list_folders(conn) -> list[dict]:
-    data = _ok(conn.list('""', '"*"'), "LIST")
+    # One round trip: LIST with STATUS (RFC 5819), instead of LIST + one STATUS per folder.
+    typ, data = conn._simple_command("LIST", '""', '"*"', "RETURN", "(SPECIAL-USE STATUS (MESSAGES UNSEEN))")
+    _ok((typ, data), "LIST")
+    typ, data = conn._untagged_response(typ, data, "LIST")
+    counts = {}
+    for item in conn.untagged_responses.pop("STATUS", []):
+        if isinstance(item, tuple):
+            continue  # folder name sent as a literal: counted with a STATUS call below
+        m = _STATUS_RE.match(item.decode(errors="replace"))
+        if m:
+            items = dict(re.findall(r"(MESSAGES|UNSEEN) (\d+)", m["items"]))
+            counts[decode_folder(_unquote(m["name"]))] = (int(items.get("MESSAGES", 0)), int(items.get("UNSEEN", 0)))
     folders = []
     for item in data:
         if item is None:
@@ -152,7 +298,10 @@ def list_folders(conn) -> list[dict]:
         })
     for f in folders:
         f["total"] = f["unseen"] = 0
-        if f["selectable"]:
+        known = counts.get(f["path"]) or (counts.get("INBOX") if f["role"] == "inbox" else None)
+        if known:
+            f["total"], f["unseen"] = known
+        elif f["selectable"]:
             typ, data = conn.status(quote(f["path"]), "(MESSAGES UNSEEN)")
             if typ == "OK" and data and data[0]:
                 text = data[0].decode(errors="replace") if isinstance(data[0], bytes) else str(data[0])
@@ -285,6 +434,16 @@ def fetch_raw(conn, uid: int) -> tuple[bytes, dict]:
     for meta, literal in _fetch_items(data):
         if literal is not None:
             return literal, _meta(meta)
+    raise NotFound("Message not found")
+
+
+def fetch_meta(conn, uid: int) -> dict:
+    """Flags and date only - for messages whose body is already cached."""
+    data = _ok(conn.uid("FETCH", str(int(uid)), "(UID FLAGS INTERNALDATE)"), "FETCH")
+    for meta, _ in _fetch_items(data):
+        info = _meta(meta)
+        if info["uid"] == int(uid):
+            return info
     raise NotFound("Message not found")
 
 

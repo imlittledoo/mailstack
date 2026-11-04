@@ -1,10 +1,12 @@
+import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -45,6 +47,29 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/api/openapi.json",
 )
+
+
+def _versioned_index() -> str:
+    """index.html with ?v=<content hash> on every static asset, so browsers can cache
+    them forever and still pick up a new version right after an update."""
+    def tag(m):
+        path = STATIC / m.group(1)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else "0"
+        return f'/static/{m.group(1)}?v={digest}"'
+
+    return re.sub(r'/static/([\w./-]+)"', tag, (STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+INDEX_HTML = _versioned_index()
+
+
+@app.middleware("http")
+async def static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        versioned = "v" in request.query_params
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "no-cache"
+    return response
 
 
 @app.middleware("http")
@@ -96,4 +121,4 @@ def healthz():
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Content-Security-Policy": CSP, "Cache-Control": "no-cache"})
+    return HTMLResponse(INDEX_HTML, headers={"Content-Security-Policy": CSP, "Cache-Control": "no-cache"})

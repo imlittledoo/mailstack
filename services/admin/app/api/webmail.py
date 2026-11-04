@@ -162,7 +162,12 @@ def message(folder: str = Query(max_length=500), uid: int = Query(gt=0), who: Pr
     try:
         with mail.imap(who.username) as conn:
             mail.select(conn, folder)
-            raw, meta = mail.fetch_raw(conn, uid)
+            raw = mail.cache_get(who.username, folder, uid)
+            if raw is None:
+                raw, meta = mail.fetch_raw(conn, uid)
+                mail.cache_put(who.username, folder, uid, raw)
+            else:
+                meta = mail.fetch_meta(conn, uid)
             if "\\Seen" not in meta["flags"]:
                 mail.store(conn, [uid], "+FLAGS.SILENT", r"(\Seen)")
                 meta["flags"].append("\\Seen")
@@ -180,9 +185,7 @@ def message_html(
 ):
     """Rendered inside a sandboxed iframe; CSP blocks scripts and (by default) remote content."""
     try:
-        with mail.imap(who.username) as conn:
-            mail.select(conn, folder, readonly=True)
-            raw, _ = mail.fetch_raw(conn, uid)
+        raw = mail.raw_message(who.username, folder, uid)
     except mail.MailError as exc:
         raise _http(exc)
     img_src = "data: https: http:" if images else "data:"
@@ -207,10 +210,7 @@ def attachment(
     who: Principal = Depends(require_user),
 ):
     try:
-        with mail.imap(who.username) as conn:
-            mail.select(conn, folder, readonly=True)
-            raw, _ = mail.fetch_raw(conn, uid)
-        p = mail.get_part(mail.parse(raw), part)
+        p = mail.get_part(mail.parse(mail.raw_message(who.username, folder, uid)), part)
     except mail.MailError as exc:
         raise _http(exc)
     ctype = p.get_content_type()
@@ -314,8 +314,10 @@ def _build(body: ComposeIn, who: Principal, conn) -> tuple[EmailMessage, str, li
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=a.filename)
 
     if body.forward_of:
-        mail.select(conn, body.forward_of.folder, readonly=True)
-        raw, _ = mail.fetch_raw(conn, body.forward_of.uid)
+        raw = mail.cache_get(who.username, body.forward_of.folder, body.forward_of.uid)
+        if raw is None:
+            mail.select(conn, body.forward_of.folder, readonly=True)
+            raw, _ = mail.fetch_raw(conn, body.forward_of.uid)
         original = mail.parse(raw)
         for att in mail.attachments(original):
             part = mail.get_part(original, att["part"])
