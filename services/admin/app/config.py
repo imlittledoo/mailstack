@@ -24,6 +24,10 @@ class Settings:
     doveadm_url = _env("DOVEADM_URL", "http://dovecot:8080/doveadm/v1")
     doveadm_api_key = _env("DOVEADM_API_KEY")
 
+    imap_host = _env("IMAP_HOST", "dovecot")
+    smtp_host = _env("SMTP_HOST", "postfix")
+    message_size_limit_mb = int(_env("MESSAGE_SIZE_LIMIT_MB", "50"))
+
     dkim_dir = _env("DKIM_DIR", "/var/lib/dkim")
     dkim_selector = _env("DKIM_SELECTOR", "dkim")
     dkim_key_bits = int(_env("DKIM_KEY_BITS", "2048"))

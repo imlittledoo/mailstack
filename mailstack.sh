@@ -91,7 +91,7 @@ cmd_backup() {
   echo "Backing up to $dest"
   "${DC[@]}" exec -T mariadb sh -c 'exec mariadb-dump --single-transaction --routines -uroot -p"$MARIADB_ROOT_PASSWORD" --all-databases' \
     | gzip > "$dest/mariadb.sql.gz"
-  for vol in vmail dkim rspamd redis certs letsencrypt roundcube-db radicale; do
+  for vol in vmail dkim rspamd redis certs letsencrypt radicale; do
     if docker volume inspect "${PROJECT}_$vol" >/dev/null 2>&1; then
       echo "  volume $vol"
       docker run --rm -v "${PROJECT}_$vol:/data:ro" -v "$dest:/backup" alpine:3.20 \
@@ -157,7 +157,7 @@ case "$command" in
   up) need_env; "${DC[@]}" up -d --build "$@"; echo "Admin panel: https://$(env_get MAIL_HOSTNAME)/" ;;
   down) "${DC[@]}" down "$@" ;;
   restart) need_env; "${DC[@]}" restart "$@" ;;
-  update) need_env; "${DC[@]}" build --pull; "${DC[@]}" pull --ignore-buildable; "${DC[@]}" up -d ;;
+  update) need_env; "${DC[@]}" build --pull; "${DC[@]}" pull --ignore-buildable; "${DC[@]}" up -d --remove-orphans ;;
   ps|status) "${DC[@]}" ps ;;
   logs) "${DC[@]}" logs -f --tail=200 "$@" ;;
   queue) "${DC[@]}" exec postfix postqueue -p ;;

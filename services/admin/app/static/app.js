@@ -147,7 +147,7 @@ function fieldInput(f) {
     input = h('textarea', common, f.value ?? '');
   } else {
     input = h('input', {
-      type: f.type || 'text', ...common, value: f.value ?? '', min: f.min,
+      type: f.type || 'text', ...common, value: f.value ?? '', min: f.min, step: f.step,
       autocomplete: f.type === 'password' ? 'new-password' : 'off', spellcheck: 'false',
     });
   }
@@ -227,7 +227,8 @@ const adminRoutes = [
 ];
 
 const userRoutes = [
-  { path: '', label: 'My account', view: viewAccount },
+  { path: '', label: 'Mail', view: viewMail, full: true },
+  { path: 'account', label: 'My account', view: viewAccount },
   { path: 'security', label: 'Security', view: viewSecurity },
 ];
 
@@ -247,7 +248,7 @@ async function render() {
   const path = currentPath();
   const [base, ...rest] = path.split('?')[0].split('/');
   const route = routes.find((r) => r.path === base) || routes[0];
-  const main = h('main', { class: 'main' }, h('div', { class: 'muted' }, 'Loading…'));
+  const main = h('main', { class: 'main' + (route.full ? ' full' : '') }, h('div', { class: 'muted pad' }, 'Loading…'));
   app.replaceChildren(h('div', { class: 'shell' }, sidebar(routes, route), main));
   try {
     const content = await route.view(rest.map(decodeURIComponent));
@@ -263,10 +264,8 @@ function sidebar(routes, active) {
     if (r.section) items.push(h('div', { class: 'section' }, r.section));
     items.push(h('a', { href: '#/' + r.path, class: r === active ? 'active' : null }, r.label));
   }
-  items.push(h('div', { class: 'section' }, 'Links'));
-  items.push(h('a', { href: '/webmail/', target: '_blank', rel: 'noopener' }, 'Webmail ↗'));
   if (isSuper()) {
-    items.push(h('a', { href: '/rspamd/', target: '_blank', rel: 'noopener' }, 'Rspamd UI ↗'));
+    items.push(h('div', { class: 'section' }, 'Links'));
     items.push(h('a', { href: '/api/docs', target: '_blank', rel: 'noopener' }, 'API docs ↗'));
   }
   return h('aside', { class: 'sidebar' },
@@ -707,18 +706,39 @@ async function viewDkim() {
 const actionKinds = { reject: 'bad', 'add header': 'warn', 'rewrite subject': 'warn', greylist: 'info', 'soft reject': 'info', 'no action': 'ok' };
 
 async function viewSpam() {
-  const [stats, history] = await Promise.all([
+  const [stats, history, thresholds] = await Promise.all([
     isSuper() ? api('GET', '/spam/stats').catch(() => null) : Promise.resolve(null),
     api('GET', '/spam/history?limit=200').catch(() => []),
+    isSuper() ? api('GET', '/spam/thresholds').catch(() => null) : Promise.resolve(null),
   ]);
   const a = (stats && stats.actions) || {};
+  const editThresholds = () => openForm({
+    title: 'Spam thresholds', submitLabel: 'Save',
+    intro: 'Every message gets a spam score. Higher scores are more likely spam; typical clean mail scores below 2.',
+    fields: [
+      { name: 'greylist', label: 'Greylist at', type: 'number', step: '0.5', min: 0, value: thresholds.greylist, required: true,
+        help: 'Suspicious senders are asked to retry later; real mail servers do, most spam bots do not.' },
+      { name: 'add_header', label: 'Move to Spam folder at', type: 'number', step: '0.5', min: 0, value: thresholds.add_header, required: true },
+      { name: 'reject', label: 'Reject at', type: 'number', step: '0.5', min: 0, value: thresholds.reject, required: true,
+        help: 'The sending server gets an error; the message is never delivered.' },
+    ],
+    onSubmit: async (v) => { await api('PUT', '/spam/thresholds', v); toast('Thresholds saved'); render(); },
+  });
   return h('div', {},
-    pageHead('Spam filter', isSuper() ? 'Rspamd statistics and recent scans' : 'Recent scans of mail for your domains',
-      isSuper() ? h('a', { class: 'btn', href: '/rspamd/', target: '_blank', rel: 'noopener' }, 'Open Rspamd UI ↗') : null),
+    pageHead('Spam filter', isSuper() ? 'Statistics, thresholds and recent scans' : 'Recent scans of mail for your domains'),
     !isSuper() ? null : stats ? h('div', { class: 'grid stats' },
       stat('Scanned', stats.scanned), stat('Rejected', a.reject ?? 0), stat('Spam (header)', a['add header'] ?? 0),
       stat('Greylisted', a.greylist ?? 0), stat('Clean', a['no action'] ?? 0), stat('Learned', stats.learned))
-      : h('div', { class: 'card error-box' }, 'Rspamd is not reachable.'),
+      : h('div', { class: 'card error-box' }, 'The spam filter is not reachable.'),
+    isSuper() && thresholds ? h('div', { class: 'card thresholds' },
+      h('div', { class: 'page-head' },
+        h('div', {}, h('h2', {}, 'Thresholds'),
+          h('div', { class: 'kv' },
+            h('dt', {}, 'Greylist'), h('dd', {}, thresholds.greylist),
+            h('dt', {}, 'Spam folder'), h('dd', {}, thresholds.add_header),
+            h('dt', {}, 'Reject'), h('dd', {}, thresholds.reject))),
+        h('button', { onclick: editThresholds }, 'Edit')),
+      h('p', { class: 'muted' }, 'Moving mail into or out of Spam in webmail or any mail app trains the filter.')) : null,
     h('h2', {}, 'Recent messages'),
     table([
       { label: 'Time', render: (r) => fmtDate(r.time) },
@@ -907,7 +927,7 @@ async function viewAccount() {
   const server = (label, s, extra) => [h('dt', {}, label), h('dd', {}, h('span', { class: 'mono' }, `${s.host}:${s.port}`), ' ', badge(s.security), extra || null)];
   return h('div', {},
     pageHead(m.username, m.name || null,
-      h('a', { class: 'btn primary', href: '/webmail/', target: '_blank', rel: 'noopener' }, 'Open webmail ↗'),
+      h('a', { class: 'btn primary', href: '#/' }, 'Open mail'),
       h('button', { onclick: changePasswordForm }, 'Change password')),
     h('div', { class: 'grid two' },
       h('div', { class: 'card' },

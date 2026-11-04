@@ -7,10 +7,9 @@ A complete, self-hosted mail server stack in Docker: an alternative to mailcow, 
 | `postfix` | SMTP (25), submission (587, STARTTLS), SMTPS (465). Virtual domains live in MariaDB. |
 | `dovecot` | IMAP/POP3 (TLS), LMTP delivery, SASL for Postfix, quotas, Sieve/ManageSieve. |
 | `rspamd`  | Spam filtering, greylisting, Bayes learning, DKIM signing. |
-| `admin`   | **MailStack admin panel and REST API** (FastAPI and a dependency-free web UI). |
-| `webmail` | Roundcube, served at `/webmail/`. |
+| `admin`   | **MailStack panel: admin UI, webmail and REST API** (FastAPI and a dependency-free web UI). |
 | `radicale`| CalDAV/CardDAV (calendars and contacts) at `/dav/`, authenticated by the admin service. |
-| `nginx`   | TLS reverse proxy for the panel, webmail, Rspamd UI, autoconfig and MTA-STS. |
+| `nginx`   | TLS reverse proxy for the panel, calendar/contacts sync, autoconfig and MTA-STS. |
 | `acme`    | Let's Encrypt certificates (HTTP-01). Every service reloads automatically on renewal. |
 | `unbound` | Private DNSSEC-validating resolver. DNS blocklists need it because they refuse public resolvers. |
 | `mariadb`, `redis` | Storage. |
@@ -18,6 +17,13 @@ A complete, self-hosted mail server stack in Docker: an alternative to mailcow, 
 
 ## Features
 
+- **Built-in webmail** - mailbox users sign in to the same panel and land in their mail:
+  - folders with unread counts, search, stars, bulk actions, move/archive/spam/delete, custom folders
+  - safe HTML mail: shown in a sandboxed frame where scripts never run; remote images (trackers) blocked until you click "Show images"
+  - compose, reply, reply all, forward (with the original attachments), drafts, attachments
+  - send as any alias or alias-domain address you own; mail is DKIM signed
+  - one login with 2FA - the browser never sees a mail password (the panel opens your mailbox through a Dovecot master user that only the panel's own container can use)
+  - works on phones
 - **Two-factor login (TOTP)** for admins and mailbox users:
   - QR-code setup and 10 single-use recovery codes
   - a code can't be used twice
@@ -32,6 +38,7 @@ A complete, self-hosted mail server stack in Docker: an alternative to mailcow, 
 - DKIM keys created per domain, rotated with one click, and picked up by Rspamd without a restart
 - A **DNS checker** that lists every record a domain needs (MX, SPF, DKIM, DMARC, autoconfig, SRV, MTA-STS, TLS-RPT, A/PTR) and tests each against live DNS
 - Spam handling:
+  - Statistics, recent scans and editable thresholds (greylist / spam folder / reject) in the panel.
   - Spam is filed into `Junk` automatically.
   - Moving a message into or out of `Junk` trains Rspamd (IMAPSieve).
   - Junk is purged after 30 days.
@@ -74,7 +81,7 @@ Then:
 1. Open `https://mail.example.com/` and sign in as `admin`.
 2. **Domains → Add domain.** A DKIM key is generated automatically.
 3. Click **DNS** on the domain and create the records it lists. Re-check until every required record is `ok`.
-4. **Mailboxes → Add mailbox.** Users can sign in to the same panel with their email address, or use `/webmail/`.
+4. **Mailboxes → Add mailbox.** Users sign in to the same panel with their email address and get their webmail.
 
 The certificate starts out self-signed. The `acme` container replaces it with a Let's Encrypt certificate once `MAIL_HOSTNAME` resolves to the server and port 80 is reachable. Run `./mailstack.sh logs acme` to watch progress.
 
@@ -115,7 +122,7 @@ Deleting a mailbox in the panel removes it right away but keeps its stored mail 
 - **Internal ports.** Postfix SASL, LMTP, doveadm, the Rspamd controller, MariaDB and Redis are only reachable on the internal Docker network.
 - **Admin panel sessions.** Sessions are signed, `Secure`, `SameSite=Strict` cookies. Mutating API calls need a custom header (CSRF protection), and changing a password ends every existing session for that account.
 - **Passwords** are stored as bcrypt (`{BLF-CRYPT}`) and verified by both Dovecot and the panel. App passwords are random 100-bit strings stored as SHA-256, so Dovecot can match them directly in SQL.
-- **Two-factor scope.** Two-factor protects the admin panel. IMAP, SMTP, DAV and webmail still accept the mailbox password, because mail protocols have no second factor. For devices, use app passwords: you can revoke one without changing the main password.
+- **Two-factor scope.** Two-factor protects the panel, including webmail. IMAP, SMTP and DAV still accept the mailbox password, because mail protocols have no second factor. For devices, use app passwords: you can revoke one without changing the main password.
 - **Calendar/contacts auth.** nginx checks every `/dav/` request against the admin service and overwrites `X-Remote-User`, so clients can't impersonate another user. Successful checks are cached for 2 minutes.
 
 ## Layout
@@ -124,10 +131,10 @@ Deleting a mailbox in the panel removes it right away but keeps its stored mail 
 docker-compose.yml        the stack
 mailstack.sh              management helper
 services/
-  admin/                  FastAPI app (app/api/*), schema migrations (app/db.py), web UI (app/static)
+  admin/                  FastAPI app (app/api/*), webmail backend (app/mail.py), schema migrations (app/db.py), web UI (app/static)
   postfix/ dovecot/       configs and entrypoints (the SQL lookups live in the entrypoints)
   rspamd/                 local.d overrides
-  nginx/ acme/ unbound/ webmail/
+  nginx/ acme/ unbound/ radicale/
 ```
 
 The `admin` service owns the database schema. When you change tables in `services/admin/app/db.py`, also update the SQL queries in the Postfix and Dovecot entrypoints.

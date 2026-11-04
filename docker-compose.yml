@@ -109,9 +109,13 @@ services:
       PUBLIC_IPV4: ${PUBLIC_IPV4:-}
       PUBLIC_IPV6: ${PUBLIC_IPV6:-}
       COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      MESSAGE_SIZE_LIMIT_MB: ${MESSAGE_SIZE_LIMIT_MB:-50}
     volumes:
       - dkim:/var/lib/dkim
-    networks: [mailstack]
+    networks:
+      mailstack:
+        # Fixed: Dovecot only accepts the webmail master login from this address.
+        ipv4_address: ${IPV4_NETWORK:-172.22.1}.253
     logging: *logging
 
   rspamd:
@@ -153,6 +157,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DOVEADM_API_KEY: ${DOVEADM_API_KEY:?DOVEADM_API_KEY is not set - run ./mailstack.sh init}
       RSPAMD_PASSWORD: ${RSPAMD_PASSWORD}
+      IPV4_NETWORK: ${IPV4_NETWORK:-172.22.1}
     volumes:
       - vmail:/var/vmail
       - certs:/etc/ssl/mail:ro
@@ -201,28 +206,6 @@ services:
     networks: [mailstack]
     logging: *logging
 
-  webmail:
-    build: ./services/webmail
-    image: mailstack/webmail:latest
-    restart: unless-stopped
-    depends_on:
-      - dovecot
-      - postfix
-    environment:
-      TZ: ${TZ:-UTC}
-      ROUNDCUBEMAIL_DEFAULT_HOST: ssl://dovecot
-      ROUNDCUBEMAIL_DEFAULT_PORT: "993"
-      ROUNDCUBEMAIL_SMTP_SERVER: ssl://postfix
-      ROUNDCUBEMAIL_SMTP_PORT: "465"
-      ROUNDCUBEMAIL_DB_TYPE: sqlite
-      ROUNDCUBEMAIL_SKIN: elastic
-      ROUNDCUBEMAIL_PLUGINS: archive,zipdownload,managesieve,markasjunk,newmail_notifier
-      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: ${MESSAGE_SIZE_LIMIT_MB:-50}M
-    volumes:
-      - roundcube-db:/var/roundcube/db
-    networks: [mailstack]
-    logging: *logging
-
   radicale:
     build: ./services/radicale
     image: mailstack/radicale:latest
@@ -243,8 +226,6 @@ services:
       acme:
         condition: service_healthy
       admin:
-        condition: service_started
-      webmail:
         condition: service_started
       radicale:
         condition: service_started
@@ -289,6 +270,5 @@ volumes:
   rspamd:
   vmail:
   postfix-queue:
-  roundcube-db:
   radicale:
   clamav:

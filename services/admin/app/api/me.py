@@ -33,7 +33,7 @@ def client_settings() -> dict:
         "pop3": {"host": h, "port": 995, "security": "SSL/TLS"},
         "smtp": {"host": h, "port": 465, "security": "SSL/TLS", "alt_port": 587, "alt_security": "STARTTLS"},
         "sieve": {"host": h, "port": 4190, "security": "STARTTLS"},
-        "webmail": f"https://{h}/webmail/",
+        "webmail": f"https://{h}/",
         "dav": f"https://{h}/dav/",
     }
 

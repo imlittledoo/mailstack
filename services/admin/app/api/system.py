@@ -1,10 +1,11 @@
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, model_validator
 
 from .. import db, services
 from ..config import settings
-from .deps import Principal, require_admin, require_superadmin
+from .deps import Principal, audit, require_admin, require_superadmin
 
 router = APIRouter(tags=["system"])
 
@@ -66,6 +67,52 @@ def spam_stats(_: Principal = Depends(require_superadmin)):
     if stat is None:
         raise HTTPException(status_code=502, detail="Rspamd is not reachable")
     return stat
+
+
+# Order expected by Rspamd's /saveactions endpoint.
+THRESHOLD_ACTIONS = ["reject", "rewrite subject", "add header", "greylist"]
+
+
+class ThresholdsIn(BaseModel):
+    reject: float = Field(gt=0, le=1000)
+    add_header: float = Field(gt=0, le=1000)
+    greylist: float = Field(gt=0, le=1000)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.add_header >= self.reject:
+            raise ValueError("The spam (header) score must be lower than the reject score")
+        if self.greylist >= self.add_header:
+            raise ValueError("The greylist score must be lower than the spam (header) score")
+        return self
+
+
+def _thresholds() -> dict:
+    try:
+        rows = services.rspamd("/actions")
+    except services.ServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    values = {r.get("action"): r.get("value") for r in rows if isinstance(r, dict)}
+    return {"reject": values.get("reject"), "add_header": values.get("add header"), "greylist": values.get("greylist")}
+
+
+@router.get("/spam/thresholds")
+def spam_thresholds(_: Principal = Depends(require_superadmin)):
+    return _thresholds()
+
+
+@router.put("/spam/thresholds")
+def set_spam_thresholds(body: ThresholdsIn, who: Principal = Depends(require_superadmin)):
+    """Scores at which mail is greylisted, filed as spam, or rejected. Stored by Rspamd."""
+    current = _thresholds()
+    wanted = {"reject": body.reject, "rewrite subject": None, "add header": body.add_header, "greylist": body.greylist}
+    try:
+        services.rspamd_post("/saveactions", [wanted[a] for a in THRESHOLD_ACTIONS])
+    except services.ServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    with db.transaction() as cur:
+        audit(cur, who, "spam.thresholds", "rspamd", f"{current} -> {body.model_dump()}")
+    return _thresholds()
 
 
 @router.get("/spam/history")

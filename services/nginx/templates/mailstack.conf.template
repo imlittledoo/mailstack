@@ -75,13 +75,9 @@ server {
   proxy_set_header Connection $connection_upgrade;
   proxy_read_timeout 120s;
 
-  location = /webmail {
-    return 301 /webmail/;
-  }
-  location /webmail/ {
-    set $u_webmail webmail:80;
-    rewrite ^/webmail/(.*)$ /$1 break;
-    proxy_pass http://$u_webmail;
+  # Webmail is part of the panel now; keep old links working.
+  location ^~ /webmail {
+    return 302 /#/;
   }
 
   # --- CalDAV / CardDAV (Radicale) -------------------------------------
@@ -93,6 +89,10 @@ server {
   }
   location = /dav {
     return 301 /dav/;
+  }
+  # Radicale's own browser UI is not exposed; calendar/contacts apps use /dav/.
+  location ^~ /dav/.web {
+    return 404;
   }
   location /dav/ {
     auth_request /_dav_auth;
@@ -120,15 +120,6 @@ server {
   }
   location ^~ /internal/ {
     return 404;
-  }
-
-  location = /rspamd {
-    return 301 /rspamd/;
-  }
-  location /rspamd/ {
-    set $u_rspamd rspamd:11334;
-    rewrite ^/rspamd/(.*)$ /$1 break;
-    proxy_pass http://$u_rspamd;
   }
 
   location / {

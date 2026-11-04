@@ -44,6 +44,15 @@ password_query = SELECT m.username AS user, NULL AS password, 'Y' AS nopassword 
 EOF
 chmod 600 /etc/dovecot/dovecot-sql-app.conf.ext
 
+# Master user for the built-in webmail: the admin service logs in as "<user>*webmail".
+# The password is derived from DOVEADM_API_KEY (the admin service derives the same one),
+# and the login is only accepted from the admin container's fixed IP.
+WEBMAIL_PASSWORD=$(printf 'mailstack-webmail:%s' "$DOVEADM_API_KEY" | sha256sum | cut -d' ' -f1)
+WEBMAIL_HASH=$(doveadm pw -s SHA512-CRYPT -p "$WEBMAIL_PASSWORD")
+echo "webmail:$WEBMAIL_HASH::::::allow_nets=${IPV4_NETWORK:-172.22.1}.253/32" > /etc/dovecot/master-users
+chown root:dovecot /etc/dovecot/master-users
+chmod 640 /etc/dovecot/master-users
+
 cat > /etc/dovecot/secrets.conf <<EOF
 hostname = $MAIL_HOSTNAME
 doveadm_api_key = $DOVEADM_API_KEY

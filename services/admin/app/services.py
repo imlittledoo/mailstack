@@ -73,6 +73,19 @@ def rspamd(path: str, params: dict | None = None) -> dict | list:
         raise ServiceError(f"rspamd: {exc}") from exc
 
 
+def rspamd_post(path: str, payload) -> None:
+    try:
+        resp = httpx.post(
+            settings.rspamd_url + path,
+            json=payload,
+            headers={"Password": settings.rspamd_password},
+            timeout=10,
+        )
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise ServiceError(f"rspamd: {exc}") from exc
+
+
 def _tcp(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=2):
@@ -98,7 +111,6 @@ CHECKS = [
     ("redis", "Redis", lambda: _tcp("redis", 6379)),
     ("mariadb", "MariaDB", lambda: _tcp(settings.db_host, 3306)),
     ("unbound", "DNS resolver", lambda: _tcp("unbound", 53)),
-    ("webmail", "Roundcube", lambda: _http("http://webmail/")),
     ("radicale", "CalDAV / CardDAV", lambda: _tcp("radicale", 5232)),
     ("nginx", "Web (443)", lambda: _tcp("nginx", 443)),
 ]
