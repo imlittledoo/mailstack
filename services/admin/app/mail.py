@@ -196,7 +196,10 @@ def raw_message(username: str, folder: str, uid: int) -> bytes:
 
 
 def smtp_send(username: str, from_addr: str, recipients: list[str], raw: bytes) -> None:
-    with smtplib.SMTP_SSL(settings.smtp_host, 465, context=_tls(), timeout=120) as smtp:
+    # EHLO with the public hostname instead of the container's random hostname
+    # (it ends up in the Received: header of every message sent from webmail).
+    with smtplib.SMTP_SSL(settings.smtp_host, 465, context=_tls(), timeout=120,
+                          local_hostname=settings.mail_hostname) as smtp:
         smtp.login(_login_name(username), master_password())
         smtp.sendmail(from_addr, recipients, raw)
 
