@@ -134,9 +134,6 @@ services:
     volumes:
       - rspamd:/var/lib/rspamd
       - dkim:/var/lib/dkim
-    # Rspamd web UI (controller). Bound to localhost only; access via SSH tunnel.
-    ports:
-      - "127.0.0.1:11334:11334"
     networks: [mailstack]
     logging: *logging
 
