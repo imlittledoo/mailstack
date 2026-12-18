@@ -53,12 +53,31 @@ def overview(who: Principal = Depends(require_admin)):
         "mail_hostname": settings.mail_hostname,
         "counts": counts,
         "services": services.status(),
+        "sending_enabled": db.sending_enabled(),
     }
 
 
 @router.get("/status")
 def status(_: Principal = Depends(require_admin)):
     return services.status()
+
+
+class MailFlowIn(BaseModel):
+    sending_enabled: bool
+
+
+@router.get("/settings/mail-flow")
+def mail_flow_settings(_: Principal = Depends(require_superadmin)):
+    return {"sending_enabled": db.sending_enabled()}
+
+
+@router.put("/settings/mail-flow")
+def set_mail_flow_settings(body: MailFlowIn, who: Principal = Depends(require_superadmin)):
+    before = db.sending_enabled()
+    db.set_setting("sending_enabled", "1" if body.sending_enabled else "0")
+    with db.transaction() as cur:
+        audit(cur, who, "mailflow.update", "sending", f"sending_enabled: {before} -> {body.sending_enabled}")
+    return {"sending_enabled": body.sending_enabled}
 
 
 @router.get("/spam/stats")

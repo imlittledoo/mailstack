@@ -371,6 +371,29 @@ async function viewOverview() {
       h('dt', {}, 'Clean'), h('dd', {}, actions['no action'] ?? 0),
       h('dt', {}, 'Learned'), h('dd', {}, r.learned)));
   }).catch(() => { spamBody.textContent = 'Rspamd is not reachable.'; });
+  const mailFlowCard = isSuper() ? h('div', { class: 'card' },
+    h('h2', {}, 'Mail flow'),
+    h('div', { class: 'kv' },
+      h('dt', {}, 'Outgoing mail (SMTP sending)'), h('dd', {}, o.sending_enabled ? badge('enabled', 'ok') : badge('disabled', 'bad')),
+      h('dt', {}, 'Incoming mail (receiving)'), h('dd', {}, badge('enabled', 'ok'))),
+    h('p', { class: 'muted' }, o.sending_enabled
+      ? 'Users and mail clients can send mail. Disable this to make the server receive-only.'
+      : 'Sending is disabled. Users and mail clients cannot send outgoing mail; receiving still works.'),
+    h('button', {
+      class: o.sending_enabled ? 'btn danger' : 'btn primary',
+      onclick: async () => {
+        const next = !o.sending_enabled;
+        const label = next ? 'Enable sending' : 'Disable sending';
+        const msg = next
+          ? 'Allow users and mail clients to send outgoing mail again?'
+          : 'Disable outgoing mail? Users and mail clients will not be able to send mail. Receiving will continue to work.';
+        confirmAction(label, msg, label, async () => {
+          await api('PUT', '/system/settings/mail-flow', { sending_enabled: next });
+          toast(next ? 'Outgoing mail enabled' : 'Outgoing mail disabled');
+          render();
+        });
+      },
+    }, o.sending_enabled ? 'Disable sending' : 'Enable sending')) : null;
   return h('div', {},
     pageHead('Overview', o.mail_hostname,
       h('a', { class: 'btn', href: '#/domains' }, 'Manage domains'),
@@ -394,7 +417,8 @@ async function viewOverview() {
         h('p', {}, h('a', { href: '#/spam' }, 'View history →')))
         : h('div', { class: 'card' },
           h('h2', {}, 'Your domains'),
-          state.me.domains.length ? h('ul', {}, state.me.domains.map((d) => h('li', {}, d))) : h('p', { class: 'muted' }, 'No domains assigned yet.'))));
+          state.me.domains.length ? h('ul', {}, state.me.domains.map((d) => h('li', {}, d))) : h('p', { class: 'muted' }, 'No domains assigned yet.'))),
+    mailFlowCard ? h('div', { class: 'grid two', style: 'margin-top:16px' }, mailFlowCard) : null);
 }
 
 // ---------- domains ----------------------------------------------------

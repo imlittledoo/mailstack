@@ -8,7 +8,7 @@ submission inet  n       -       n       -       -       smtpd
   -o smtpd_tls_auth_only=yes
   -o smtpd_client_restrictions=permit_sasl_authenticated,reject
   -o smtpd_helo_restrictions=
-  -o smtpd_sender_restrictions=reject_non_fqdn_sender,reject_authenticated_sender_login_mismatch,permit_sasl_authenticated,reject
+  -o smtpd_sender_restrictions=reject_non_fqdn_sender,check_sender_access mysql:/etc/postfix/sql/sending_enabled.cf,reject_authenticated_sender_login_mismatch,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient
   -o milter_macro_daemon_name=ORIGINATING
@@ -19,7 +19,7 @@ smtps      inet  n       -       n       -       -       smtpd
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_restrictions=permit_sasl_authenticated,reject
   -o smtpd_helo_restrictions=
-  -o smtpd_sender_restrictions=reject_non_fqdn_sender,reject_authenticated_sender_login_mismatch,permit_sasl_authenticated,reject
+  -o smtpd_sender_restrictions=reject_non_fqdn_sender,check_sender_access mysql:/etc/postfix/sql/sending_enabled.cf,reject_authenticated_sender_login_mismatch,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient
   -o milter_macro_daemon_name=ORIGINATING

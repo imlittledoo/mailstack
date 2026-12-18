@@ -59,6 +59,10 @@ sql_map sender_login.cf "SELECT m.username FROM mailboxes m
   UNION SELECT m.username FROM alias_domains ad JOIN mailboxes m ON m.domain_id=ad.target_domain_id
   WHERE ad.alias_domain='%d' AND m.local_part='%u' AND ad.active=1 AND m.active=1"
 
+# Global kill switch: when sending is disabled, reject every authenticated submission.
+sql_map sending_enabled.cf "SELECT 'REJECT Outgoing mail is currently disabled by the administrator'
+  FROM system_settings WHERE name='sending_enabled' AND value='0' LIMIT 1"
+
 chown -R root:postfix "$SQL_DIR"
 chmod 750 "$SQL_DIR"
 chmod 640 "$SQL_DIR"/*.cf

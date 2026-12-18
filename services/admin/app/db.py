@@ -97,6 +97,23 @@ def clean(row: dict) -> dict:
     return out
 
 
+def get_setting(name: str, default: str = "") -> str:
+    row = query_one("SELECT value FROM system_settings WHERE name=%s", (name,))
+    return row["value"] if row else default
+
+
+def set_setting(name: str, value: str) -> None:
+    with transaction() as cur:
+        cur.execute(
+            "INSERT INTO system_settings (name, value) VALUES (%s, %s) ON DUPLICATE KEY UPDATE value=VALUES(value)",
+            (name, value),
+        )
+
+
+def sending_enabled() -> bool:
+    return get_setting("sending_enabled", "1") == "1"
+
+
 def wait_for_database(timeout: int = 120) -> None:
     deadline = time.monotonic() + timeout
     while True:
@@ -215,6 +232,14 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             CONSTRAINT fk_apppw_mailbox FOREIGN KEY (mailbox_id) REFERENCES mailboxes(id) ON DELETE CASCADE
         ) {TABLE_OPTS}""",
+    ]),
+    # Global system settings (key/value).
+    (3, [
+        f"""CREATE TABLE IF NOT EXISTS system_settings (
+            name VARCHAR(64) NOT NULL PRIMARY KEY,
+            value TEXT NOT NULL
+        ) {TABLE_OPTS}""",
+        "INSERT IGNORE INTO system_settings (name, value) VALUES ('sending_enabled', '1')",
     ]),
 ]
 

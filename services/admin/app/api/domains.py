@@ -141,3 +141,13 @@ def domain_dns(name: str, who: Principal = Depends(require_admin)):
         cur.execute("SELECT * FROM dkim_keys WHERE domain=%s", (name,))
         dkim_row = cur.fetchone()
     return {"domain": name, "records": dnscheck.records(name, dkim_row)}
+
+
+@router.post("/setup", status_code=201)
+def setup_domain(body: DomainIn, who: Principal = Depends(require_superadmin)):
+    """Create a domain and return the DNS records to configure for it."""
+    domain = create_domain(body, who)
+    with db.transaction() as cur:
+        cur.execute("SELECT * FROM dkim_keys WHERE domain=%s", (domain["name"],))
+        dkim_row = cur.fetchone()
+    return {"domain": domain, "records": dnscheck.records(domain["name"], dkim_row)}

@@ -340,6 +340,8 @@ def _drop_draft(conn, uid: int | None) -> None:
 
 @router.post("/send")
 def send(body: ComposeIn, who: Principal = Depends(require_user)):
+    if not db.sending_enabled():
+        raise HTTPException(status_code=403, detail="Outgoing mail is currently disabled by the administrator")
     try:
         with mail.imap(who.username) as conn:
             msg, from_addr, rcpts, bcc = _build(body, who, conn)
